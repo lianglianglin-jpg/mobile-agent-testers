@@ -125,7 +125,11 @@ jobs:
           LLM_BASE_URL: ${{ vars.LLM_RELAY_URL || inputs.llm_base_url }}
           LLM_RELAY_TOKEN: ${{ secrets.LLM_RELAY_TOKEN }}
         run: |
-          URL="${LLM_BASE_URL%/}/models"
+          BASE="${LLM_BASE_URL%/}"
+          case "$BASE" in
+            */v1) URL="$BASE/models" ;;
+            *) URL="$BASE/v1/models" ;;
+          esac
           echo "Checking model gateway: $URL"
           set +e
           CURL_ARGS=(-sS -o /dev/null --connect-timeout 10 --max-time 20 -w '%{http_code} %{remote_ip}')
