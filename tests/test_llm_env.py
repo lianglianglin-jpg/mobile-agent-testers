@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SHOWN = ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
          "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL",
-         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
+         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "ANTHROPIC_CUSTOM_HEADERS")
 
 
 def source(show=True, **env):
@@ -80,6 +80,19 @@ class LlmEnv(unittest.TestCase):
         self.assertEqual(v["ANTHROPIC_BASE_URL"], "https://crs.skyunion.net")
         self.assertEqual(v["ANTHROPIC_AUTH_TOKEN"], "company-key")
         self.assertEqual(v["ANTHROPIC_MODEL"], "claude-sonnet-5")
+
+    def test_relay_token_is_sent_as_header(self):
+        out = source(LLM_BASE_URL="https://relay.trycloudflare.com", LLM_API_KEY="company-key",
+                     LLM_RELAY_TOKEN="relay-secret", MODEL="claude-sonnet-5")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(values(out)["ANTHROPIC_CUSTOM_HEADERS"], "X-Relay-Token: relay-secret")
+
+    def test_relay_token_is_not_logged(self):
+        out = source(show=False, LLM_BASE_URL="https://relay.trycloudflare.com", LLM_API_KEY="company-key",
+                     LLM_RELAY_TOKEN="relay-secret", MODEL="claude-sonnet-5")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.strip(), "Model claude-sonnet-5 through relay.trycloudflare.com")
+        self.assertNotIn("relay-secret", out.stdout + out.stderr)
 
     def test_numbered_fallback_key_works_without_primary_key(self):
         out = source(LLM_BASE_URL="https://crs.skyunion.net/v1", LLM_API_KEY_2="company-second",

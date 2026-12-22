@@ -60,7 +60,7 @@ on:
         description: "Model: claude-sonnet-5 (default company gateway), sonnet, opus, haiku or a provider model name. With llm_base_url, use the provider's model name. codex or codex:<model> uses Codex CLI, gemini or gemini:<model> uses Gemini CLI, and opencode:<provider>/<model> uses OpenCode on Android."
         default: claude-sonnet-5
       llm_base_url:
-        description: "Custom API base URL (default https://crs.skyunion.net/v1). Keys come from LLM_API_KEY and optional failover secrets LLM_API_KEY_2 ... LLM_API_KEY_10. After two failed keys the free fallback model deepseek-flash-latest is used."
+        description: "Custom API base URL (default https://crs.skyunion.net/v1). If repository variable LLM_RELAY_URL is set, it overrides this input. Keys come from LLM_API_KEY and optional failover secrets LLM_API_KEY_2 ... LLM_API_KEY_10. After two failed keys the free fallback model deepseek-flash-latest is used."
         default: "https://crs.skyunion.net/v1"
       block_hosts:
         description: Hosts the app must not reach during tests (analytics, ads), space-separated
@@ -120,13 +120,19 @@ jobs:
       # Fail in seconds, not after a build and a 27-minute agent timeout, when a private
       # company gateway is unreachable from GitHub-hosted runners.
       - name: Check model gateway connectivity
-        if: ${{ inputs.map != 'robot' && inputs.map != 'changes' && inputs.replay_traces == '' && inputs.llm_base_url != '' }}
-        env: { LLM_BASE_URL: "${{ inputs.llm_base_url }}" }
+        if: ${{ inputs.map != 'robot' && inputs.map != 'changes' && inputs.replay_traces == '' && (vars.LLM_RELAY_URL != '' || inputs.llm_base_url != '') }}
+        env:
+          LLM_BASE_URL: ${{ vars.LLM_RELAY_URL || inputs.llm_base_url }}
+          LLM_RELAY_TOKEN: ${{ secrets.LLM_RELAY_TOKEN }}
         run: |
           URL="${LLM_BASE_URL%/}/models"
           echo "Checking model gateway: $URL"
           set +e
-          RESULT=$(curl -sS -o /dev/null --connect-timeout 10 --max-time 20 -w '%{http_code} %{remote_ip}' "$URL")
+          CURL_ARGS=(-sS -o /dev/null --connect-timeout 10 --max-time 20 -w '%{http_code} %{remote_ip}')
+          if [ -n "${LLM_RELAY_TOKEN:-}" ]; then
+            CURL_ARGS+=(-H "X-Relay-Token: $LLM_RELAY_TOKEN")
+          fi
+          RESULT=$(curl "${CURL_ARGS[@]}" "$URL")
           RC=$?
           set -e
           if [ "$RC" -ne 0 ]; then
@@ -380,7 +386,8 @@ jobs:
           APP_ID: ${{ inputs.app_id }}
           BRIEF: ${{ inputs.bug_report != '' && inputs.brief == 'AGENT_BRIEF.md' && 'briefs/reproduce.md' || inputs.brief }}
           MODEL: ${{ inputs.model }}
-          LLM_BASE_URL: ${{ inputs.llm_base_url }}
+          LLM_BASE_URL: ${{ vars.LLM_RELAY_URL || inputs.llm_base_url }}
+          LLM_RELAY_TOKEN: ${{ secrets.LLM_RELAY_TOKEN }}
           LLM_API_KEY: ${{ (inputs.replay_traces == '' || inputs.repair != '') && secrets.LLM_API_KEY || '' }}
           LLM_API_KEY_2: ${{ (inputs.replay_traces == '' || inputs.repair != '') && secrets.LLM_API_KEY_2 || '' }}
           LLM_API_KEY_3: ${{ (inputs.replay_traces == '' || inputs.repair != '') && secrets.LLM_API_KEY_3 || '' }}
@@ -536,7 +543,8 @@ jobs:
           APP_ID: ${{ inputs.app_id }}
           BRIEF: ${{ inputs.bug_report != '' && inputs.brief == 'AGENT_BRIEF.md' && 'briefs/reproduce.md' || inputs.brief }}
           MODEL: ${{ inputs.model }}
-          LLM_BASE_URL: ${{ inputs.llm_base_url }}
+          LLM_BASE_URL: ${{ vars.LLM_RELAY_URL || inputs.llm_base_url }}
+          LLM_RELAY_TOKEN: ${{ secrets.LLM_RELAY_TOKEN }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_API_KEY_2: ${{ secrets.LLM_API_KEY_2 }}
           LLM_API_KEY_3: ${{ secrets.LLM_API_KEY_3 }}
@@ -637,7 +645,8 @@ jobs:
           WEB_URL: ${{ inputs.web_url }}
           BRIEF: ${{ inputs.bug_report != '' && inputs.brief == 'AGENT_BRIEF.md' && 'briefs/reproduce.md' || inputs.brief }}
           MODEL: ${{ inputs.model }}
-          LLM_BASE_URL: ${{ inputs.llm_base_url }}
+          LLM_BASE_URL: ${{ vars.LLM_RELAY_URL || inputs.llm_base_url }}
+          LLM_RELAY_TOKEN: ${{ secrets.LLM_RELAY_TOKEN }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_API_KEY_2: ${{ secrets.LLM_API_KEY_2 }}
           LLM_API_KEY_3: ${{ secrets.LLM_API_KEY_3 }}

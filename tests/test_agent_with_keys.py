@@ -320,6 +320,12 @@ class Wiring(unittest.TestCase):
         self.assertEqual(wf.count("LLM_FALLBACK_AFTER:"), 3)
         self.assertIn("deepseek-flash-latest", wf)
 
+    def test_workflow_can_route_through_optional_relay(self):
+        wf = (ROOT / ".github/workflows/agent-testers.yml").read_text(encoding="utf-8")
+        self.assertEqual(wf.count("vars.LLM_RELAY_URL || inputs.llm_base_url"), 4)
+        self.assertEqual(wf.count("LLM_RELAY_TOKEN: ${{"), 4)
+
 
 if __name__ == "__main__":
     unittest.main()
+

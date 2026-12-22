@@ -149,6 +149,10 @@ if [ -n "${LLM_BASE_URL:-}" ]; then
   esac
   ANTHROPIC_AUTH_TOKEN="$(llm_first_key LLM_API_KEY)"
   export ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY=""
+  if [ -n "${LLM_RELAY_TOKEN:-}" ]; then
+    ANTHROPIC_CUSTOM_HEADERS="X-Relay-Token: ${LLM_RELAY_TOKEN}"
+    export ANTHROPIC_CUSTOM_HEADERS
+  fi
   unset CLAUDE_CODE_OAUTH_TOKEN
   # Claude Code also sends small background requests (titles, summaries) to its
   # "haiku" slot: the provider only knows MODEL, so every slot uses it
