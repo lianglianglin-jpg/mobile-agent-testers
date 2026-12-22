@@ -192,6 +192,10 @@ jobs:
           BUILD_COMMAND: ${{ inputs.android_build }}
           BUILD_ARGS: ${{ inputs.build_args }}
           BUILD_ARGS_SECRET: ${{ secrets.BUILD_ARGS }}
+          # Prebuilt APK download: put the URL (and optional bearer token) in secrets so
+          # a private APK is never printed in this public repo's logs.
+          APK_URL: ${{ secrets.APK_URL }}
+          APK_TOKEN: ${{ secrets.APK_TOKEN }}
           ARTIFACT: ${{ inputs.apk_path }}
           FRAMEWORK: ${{ inputs.framework }}   # through env, like the others: ${{ }} in run: is shell
         run: bash scripts/build/android.sh "$APP_DIR" "$FRAMEWORK"
@@ -429,6 +433,7 @@ jobs:
           arch: x86_64
           profile: ${{ steps.profile.outputs.profile }}
           ram-size: 4096M
+          disk-size: 6G   # room for large prebuilt APKs (Unity games)
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -dns-server 127.0.0.1
           script: bash scripts/android/run_agent.sh
