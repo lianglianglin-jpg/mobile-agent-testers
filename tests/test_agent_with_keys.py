@@ -259,6 +259,52 @@ class Failover(unittest.TestCase):
             errors,
         )
 
+    def test_auth_failure_on_second_key_still_falls_back_to_the_free_model(self):
+        # Matches run 50979997475: key 1 was out of quota, key 2 was rejected with 401.
+        quota_turn = dict(QUOTA_AFTER_TOOLS, num_turns=1)
+        invalid = {
+            "type": "result",
+            "subtype": "success",
+            "is_error": True,
+            "num_turns": 1,
+            "session_id": QUOTA_AFTER_TOOLS["session_id"],
+            "api_error_status": 401,
+            "result": "Failed to authenticate. API Error: 401 Invalid token",
+        }
+        rc, calls = self.run_wrapper(
+            [
+                {"rc": 1, "output": quota_turn},
+                {"rc": 1, "output": invalid},
+                {"rc": 0, "output": RESUMED_SUCCESS},
+            ],
+            LLM_API_KEY="company-key-one",
+            LLM_API_KEY_2="company-key-two",
+            LLM_FALLBACK_MODEL="deepseek-flash-latest",
+            LLM_FALLBACK_AFTER="2",
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls), 3)
+        session = QUOTA_AFTER_TOOLS["session_id"]
+        self.assertEqual(
+            [self.resume_session_of(call) for call in calls],
+            ["", session, session],
+        )
+        self.assertEqual(
+            [call["LLM_API_KEY"] for call in calls],
+            ["company-key-one", "company-key-two", "company-key-one"],
+        )
+        self.assertEqual(
+            [call["argv"][call["argv"].index("--model") + 1] for call in calls],
+            ["claude-sonnet-5", "claude-sonnet-5", "deepseek-flash-latest"],
+        )
+        errors = self.err.read_text(encoding="utf-8")
+        self.assertIn("key 1/2: credit after 1 turn; resuming same session on key 2", errors)
+        self.assertIn(
+            "key 2/2: auth after 1 turn; switching to fallback model deepseek-flash-latest "
+            "and resuming same session",
+            errors,
+        )
+
     def test_no_resume_after_tools_for_a_non_quota_error(self):
         broken = {
             "type": "result",

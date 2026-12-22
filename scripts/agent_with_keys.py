@@ -314,23 +314,15 @@ def main(argv=None):
                     )
                     session_id = ""
                 continue
-            if fallback_model and not resume_available:
-                fallback_keys = [value for value in paid_keys if value not in auth_failed]
-                if fallback_keys and (saw_model_limit or status in MODEL_LIMIT_STATUSES):
-                    notes.append(
-                        f"[agent_with_keys] key {index}/{len(paid_keys)}: {status} "
-                        f"before any tool turn; switching to fallback model {fallback_model}"
-                    )
-                    return run_fallback(fallback_keys)
-            if fallback_model and resume_available and status in MODEL_LIMIT_STATUSES:
+            if fallback_model and (saw_model_limit or status in MODEL_LIMIT_STATUSES):
                 fallback_keys = [value for value in paid_keys if value not in auth_failed]
                 if fallback_keys:
+                    resume_note = " and resuming same session" if resume_available else ""
                     notes.append(
                         f"[agent_with_keys] key {index}/{len(paid_keys)}: {status} "
-                        f"{turn_note(turns)}; switching to fallback model {fallback_model} "
-                        "and resuming same session"
+                        f"{turn_note(turns)}; switching to fallback model {fallback_model}{resume_note}"
                     )
-                    return run_fallback(fallback_keys, session_id)
+                    return run_fallback(fallback_keys, session_id if resume_available else "")
             notes.append(
                 f"[agent_with_keys] key {index}/{len(paid_keys)}: {status} "
                 f"{turn_note(turns)}; no more keys"
