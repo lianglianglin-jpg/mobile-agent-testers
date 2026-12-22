@@ -26,11 +26,15 @@ scenarios = json.loads(os.environ["FAKE_SCENARIOS"])
 scenario = scenarios[min(count, len(scenarios) - 1)]
 record = {
     "attempt": count + 1,
+    "argv": sys.argv[1:],
     "env_names": sorted(os.environ),
     "LLM_API_KEY": os.environ.get("LLM_API_KEY"),
     "OPENAI_API_KEY": os.environ.get("OPENAI_API_KEY"),
     "ANTHROPIC_AUTH_TOKEN": os.environ.get("ANTHROPIC_AUTH_TOKEN"),
     "ANTHROPIC_API_KEY": os.environ.get("ANTHROPIC_API_KEY"),
+    "MODEL": os.environ.get("MODEL"),
+    "CODEX_MODEL": os.environ.get("CODEX_MODEL"),
+    "ANTHROPIC_MODEL": os.environ.get("ANTHROPIC_MODEL"),
 }
 with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as log:
     log.write(json.dumps(record) + "\n")
@@ -81,9 +85,13 @@ class Failover(unittest.TestCase):
             "AGENT_CLI": "claude",
             **env,
         }
+        model = values.get("CODEX_MODEL") or values.get("MODEL") or "claude-sonnet-5"
+        if values.get("AGENT_CLI") == "codex" and model.startswith("codex:"):
+            model = model[len("codex:"):]
         with mock.patch.dict(os.environ, values, clear=True):
             rc = agent_with_keys.main(
-                ["--out", str(self.out), "--err", str(self.err), "--", sys.executable, str(self.fake)]
+                ["--out", str(self.out), "--err", str(self.err), "--",
+                 sys.executable, str(self.fake), "--model", model]
             )
         calls = []
         if self.log.exists():
@@ -174,6 +182,105 @@ class Failover(unittest.TestCase):
         self.assertIn("key 1/2: credit before any tool turn; trying key 2", errors)
         self.assertIn("key 2/2: credit before any tool turn; no more keys", errors)
 
+    def test_two_quota_failures_switch_to_free_fallback_model(self):
+        rc, calls = self.run_wrapper(
+            [{"rc": 1, "output": QUOTA}, {"rc": 1, "output": QUOTA}, {"rc": 0, "output": SUCCESS}],
+            LLM_API_KEY="company-key-one",
+            LLM_API_KEY_2="company-key-two",
+            LLM_FALLBACK_MODEL="deepseek-flash-latest",
+            LLM_FALLBACK_AFTER="2",
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[0]["argv"][calls[0]["argv"].index("--model") + 1], "claude-sonnet-5")
+        self.assertEqual(calls[1]["argv"][calls[1]["argv"].index("--model") + 1], "claude-sonnet-5")
+        self.assertEqual(calls[2]["argv"][calls[2]["argv"].index("--model") + 1], "deepseek-flash-latest")
+        self.assertEqual(calls[2]["ANTHROPIC_MODEL"], "deepseek-flash-latest")
+        self.assertEqual(calls[2]["LLM_API_KEY"], "company-key-one")
+        errors = self.err.read_text(encoding="utf-8")
+        self.assertIn("switching to fallback model deepseek-flash-latest", errors)
+        self.assertNotIn("company-key-one", errors)
+        self.assertNotIn("company-key-two", errors)
+
+    def test_only_first_two_paid_keys_are_tried_before_free_fallback(self):
+        rc, calls = self.run_wrapper(
+            [{"rc": 1, "output": QUOTA}, {"rc": 1, "output": QUOTA}, {"rc": 0, "output": SUCCESS}],
+            LLM_API_KEY="company-key-one",
+            LLM_API_KEY_2="company-key-two",
+            LLM_API_KEY_3="company-key-three",
+            LLM_FALLBACK_MODEL="deepseek-flash-latest",
+            LLM_FALLBACK_AFTER="2",
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([call["LLM_API_KEY"] for call in calls],
+                         ["company-key-one", "company-key-two", "company-key-one"])
+        self.assertEqual(calls[2]["argv"][calls[2]["argv"].index("--model") + 1], "deepseek-flash-latest")
+
+    def test_a_single_key_still_switches_to_the_free_fallback_model(self):
+        rc, calls = self.run_wrapper(
+            [{"rc": 1, "output": QUOTA}, {"rc": 0, "output": SUCCESS}],
+            LLM_API_KEY="company-key-one",
+            LLM_FALLBACK_MODEL="deepseek-flash-latest",
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1]["argv"][calls[1]["argv"].index("--model") + 1], "deepseek-flash-latest")
+
+    def test_auth_failures_do_not_switch_to_the_fallback_model(self):
+        invalid = {
+            "type": "result",
+            "subtype": "error",
+            "is_error": True,
+            "num_turns": 0,
+            "result": "401 Invalid token",
+        }
+        rc, calls = self.run_wrapper(
+            [{"rc": 1, "output": invalid}, {"rc": 1, "output": invalid}, {"rc": 0, "output": SUCCESS}],
+            LLM_API_KEY="company-key-one",
+            LLM_API_KEY_2="company-key-two",
+            LLM_FALLBACK_MODEL="deepseek-flash-latest",
+        )
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(calls), 2)
+        for call in calls:
+            self.assertEqual(call["argv"][call["argv"].index("--model") + 1], "claude-sonnet-5")
+        self.assertNotIn("fallback model", self.err.read_text(encoding="utf-8"))
+
+    def test_no_fallback_after_a_tool_turn_started(self):
+        after_tools = {
+            "type": "result",
+            "subtype": "error",
+            "is_error": True,
+            "num_turns": 1,
+            "result": "Quota exceeded. Check your plan and billing details.",
+        }
+        rc, calls = self.run_wrapper(
+            [{"rc": 1, "output": after_tools}, {"rc": 0, "output": SUCCESS}],
+            LLM_API_KEY="company-key-one",
+            LLM_API_KEY_2="company-key-two",
+            LLM_FALLBACK_MODEL="deepseek-flash-latest",
+        )
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["argv"][calls[0]["argv"].index("--model") + 1], "claude-sonnet-5")
+
+    def test_codex_fallback_rewrites_its_model_argument_and_environment(self):
+        rc, calls = self.run_wrapper(
+            [{"rc": 1, "output": QUOTA}, {"rc": 0, "output": SUCCESS}],
+            AGENT_CLI="codex",
+            MODEL="codex:claude-sonnet-5",
+            CODEX_MODEL="claude-sonnet-5",
+            LLM_API_KEY="company-key-one",
+            LLM_FALLBACK_MODEL="deepseek-flash-latest",
+            LLM_FALLBACK_AFTER="1",
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1]["argv"][calls[1]["argv"].index("--model") + 1], "deepseek-flash-latest")
+        self.assertEqual(calls[1]["CODEX_MODEL"], "deepseek-flash-latest")
+        self.assertEqual(calls[1]["MODEL"], "codex:deepseek-flash-latest")
+
     def test_codex_custom_gateway_prefers_numbered_llm_keys(self):
         var, keys = agent_with_keys.configured_keys(
             {
@@ -198,6 +305,20 @@ class Failover(unittest.TestCase):
             },
         )
         self.assertEqual(keys, ["one", "two", "twenty"])
+
+
+class Wiring(unittest.TestCase):
+    def test_every_platform_uses_the_key_wrapper(self):
+        for runner in ("scripts/android/run_agent.sh", "scripts/ios/run_agent.sh", "scripts/web/run_agent.sh"):
+            with self.subTest(runner=runner):
+                text = (ROOT / runner).read_text(encoding="utf-8")
+                self.assertIn("python3 scripts/agent_with_keys.py", text)
+
+    def test_workflow_passes_the_free_fallback_to_all_three_agent_jobs(self):
+        wf = (ROOT / ".github/workflows/agent-testers.yml").read_text(encoding="utf-8")
+        self.assertEqual(wf.count("LLM_FALLBACK_MODEL:"), 3)
+        self.assertEqual(wf.count("LLM_FALLBACK_AFTER:"), 3)
+        self.assertIn("deepseek-flash-latest", wf)
 
 
 if __name__ == "__main__":

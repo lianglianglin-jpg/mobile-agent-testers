@@ -60,7 +60,7 @@ on:
         description: "Model: claude-sonnet-5 (default company gateway), sonnet, opus, haiku or a provider model name. With llm_base_url, use the provider's model name. codex or codex:<model> uses Codex CLI, gemini or gemini:<model> uses Gemini CLI, and opencode:<provider>/<model> uses OpenCode on Android."
         default: claude-sonnet-5
       llm_base_url:
-        description: "Custom API base URL (default https://crs.skyunion.net/v1). Keys come from LLM_API_KEY and optional failover secrets LLM_API_KEY_2 ... LLM_API_KEY_10."
+        description: "Custom API base URL (default https://crs.skyunion.net/v1). Keys come from LLM_API_KEY and optional failover secrets LLM_API_KEY_2 ... LLM_API_KEY_10. After two failed keys the free fallback model deepseek-flash-latest is used."
         default: "https://crs.skyunion.net/v1"
       block_hosts:
         description: Hosts the app must not reach during tests (analytics, ads), space-separated
@@ -374,6 +374,8 @@ jobs:
           LLM_API_KEY_8: ${{ (inputs.replay_traces == '' || inputs.repair != '') && secrets.LLM_API_KEY_8 || '' }}
           LLM_API_KEY_9: ${{ (inputs.replay_traces == '' || inputs.repair != '') && secrets.LLM_API_KEY_9 || '' }}
           LLM_API_KEY_10: ${{ (inputs.replay_traces == '' || inputs.repair != '') && secrets.LLM_API_KEY_10 || '' }}
+          LLM_FALLBACK_MODEL: ${{ vars.LLM_FALLBACK_MODEL || 'deepseek-flash-latest' }}
+          LLM_FALLBACK_AFTER: ${{ vars.LLM_FALLBACK_AFTER || '2' }}
           # Gemini CLI only (model gemini:<model>): scripts/gemini_agent.py gives it to the gemini process alone
           GEMINI_API_KEY: ${{ startsWith(inputs.model, 'gemini') && (inputs.replay_traces == '' || inputs.repair != '') && secrets.GEMINI_API_KEY || '' }}
           BLOCK_HOSTS: ${{ inputs.block_hosts }}
@@ -528,6 +530,8 @@ jobs:
           LLM_API_KEY_8: ${{ secrets.LLM_API_KEY_8 }}
           LLM_API_KEY_9: ${{ secrets.LLM_API_KEY_9 }}
           LLM_API_KEY_10: ${{ secrets.LLM_API_KEY_10 }}
+          LLM_FALLBACK_MODEL: ${{ vars.LLM_FALLBACK_MODEL || 'deepseek-flash-latest' }}
+          LLM_FALLBACK_AFTER: ${{ vars.LLM_FALLBACK_AFTER || '2' }}
           BLOCK_HOSTS: ${{ inputs.block_hosts }}
           # Repository variables, all optional (docs/ci.md): spending limit, loop limit, what turns the run red
           MAX_BUDGET_USD: ${{ vars.MAX_BUDGET_USD }}
@@ -627,6 +631,8 @@ jobs:
           LLM_API_KEY_8: ${{ secrets.LLM_API_KEY_8 }}
           LLM_API_KEY_9: ${{ secrets.LLM_API_KEY_9 }}
           LLM_API_KEY_10: ${{ secrets.LLM_API_KEY_10 }}
+          LLM_FALLBACK_MODEL: ${{ vars.LLM_FALLBACK_MODEL || 'deepseek-flash-latest' }}
+          LLM_FALLBACK_AFTER: ${{ vars.LLM_FALLBACK_AFTER || '2' }}
           BLOCK_HOSTS: ${{ inputs.block_hosts }}
           # Repository variables, all optional (docs/ci.md): spending limit, loop limit, what turns the run red
           MAX_BUDGET_USD: ${{ vars.MAX_BUDGET_USD }}
