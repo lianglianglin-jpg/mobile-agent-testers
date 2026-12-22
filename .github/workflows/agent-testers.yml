@@ -30,13 +30,10 @@ on:
         description: auto, flutter, expo, react-native, capacitor, nativescript, kmp, native or maui
         default: auto
       android_build:
-        description: "Custom Android build command or prebuilt download (optional, then set apk_path)"
+        description: "Custom Android build command or prebuilt download (optional, then set apk_path). Use prebuilt to download the uploaded package named in apk_path from the relay"
         default: ""
       apk_path:
         description: Path of the .apk produced by android_build
-        default: ""
-      prebuilt_apk:
-        description: "Prebuilt APK already uploaded with upload-test-apk.ps1 (name in the relay's packages folder, e.g. game-of-sky.apk); skips the build"
         default: ""
       ios_build:
         description: "Custom iOS build command or prebuilt download (optional, then set ios_app_path)"
@@ -190,16 +187,16 @@ jobs:
           key: npm-android-${{ hashFiles('**/package-lock.json') }}
           restore-keys: npm-android-
       - name: Download uploaded test APK from relay
-        if: inputs.prebuilt_apk != ''
+        if: inputs.android_build == 'prebuilt'
         env:
-          APK_URL: ${{ format('{0}/apk/{1}', vars.LLM_RELAY_URL, inputs.prebuilt_apk) }}
+          APK_URL: ${{ format('{0}/apk/{1}', vars.LLM_RELAY_URL, inputs.apk_path) }}
           APK_TOKEN: ${{ secrets.LLM_RELAY_TOKEN }}
         run: |
-          echo "Downloading prebuilt APK: ${{ inputs.prebuilt_apk }}"
+          echo "Downloading prebuilt APK: ${{ inputs.apk_path }}"
           curl -fsSL --retry 8 --retry-all-errors --retry-delay 5 -C - -H "X-Relay-Token: $APK_TOKEN" -o app.apk "$APK_URL"
           ls -l app.apk
       - name: Build APK (any framework, log kept private)
-        if: inputs.prebuilt_apk == ''
+        if: inputs.android_build != 'prebuilt'
         env:
           APP_DIR: ${{ inputs.source_repo != '' && format('src/{0}', inputs.app_dir) || inputs.app_dir }}
           BUILD_COMMAND: ${{ inputs.android_build }}
