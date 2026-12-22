@@ -117,6 +117,23 @@ jobs:
       - name: Check FAIL_ON and fixtures/
         env: { FAIL_ON: "${{ vars.FAIL_ON }}" }
         run: python3 scripts/run_facts.py --check "$FAIL_ON" && python3 scripts/fixtures.py check
+      # Fail in seconds, not after a build and a 27-minute agent timeout, when a private
+      # company gateway is unreachable from GitHub-hosted runners.
+      - name: Check model gateway connectivity
+        if: ${{ inputs.map != 'robot' && inputs.map != 'changes' && inputs.replay_traces == '' && inputs.llm_base_url != '' }}
+        env: { LLM_BASE_URL: "${{ inputs.llm_base_url }}" }
+        run: |
+          URL="${LLM_BASE_URL%/}/models"
+          echo "Checking model gateway: $URL"
+          set +e
+          RESULT=$(curl -sS -o /dev/null --connect-timeout 10 --max-time 20 -w '%{http_code} %{remote_ip}' "$URL")
+          RC=$?
+          set -e
+          if [ "$RC" -ne 0 ]; then
+            echo "::error::Cannot reach $URL from this runner (curl exit $RC). Use a self-hosted runner inside the network or allow GitHub Actions egress IP ranges to the gateway."
+            exit "$RC"
+          fi
+          echo "Model gateway reachable (HTTP ${RESULT%% *}, IP ${RESULT#* })"
       - id: m
         env:
           A: ${{ inputs.android_personas }}
@@ -653,3 +670,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "results-${{ matrix.persona }}", path: results.enc/, retention-days: 14 }
+
