@@ -59,6 +59,26 @@ SUCCESS = {
     "result": "finished",
 }
 
+QUOTA_AFTER_TOOLS = {
+    "type": "result",
+    "subtype": "error",
+    "is_error": True,
+    "num_turns": 4,
+    "session_id": "926e047f-923c-456d-a8ed-dc3b1d01062d",
+    "result": (
+        "API Error: 403 Not enough quota to pre-consume for this request: "
+        "$0.014682 remaining, $0.031496 required"
+    ),
+}
+RESUMED_SUCCESS = {
+    "type": "result",
+    "subtype": "success",
+    "is_error": False,
+    "num_turns": 2,
+    "session_id": "926e047f-923c-456d-a8ed-dc3b1d01062d",
+    "result": "finished after resume",
+}
+
 
 class Failover(unittest.TestCase):
     def setUp(self):
@@ -152,6 +172,111 @@ class Failover(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["LLM_API_KEY"], "company-key-one")
         self.assertNotIn("trying key 2", self.err.read_text(encoding="utf-8"))
+
+    @staticmethod
+    def resume_session_of(call):
+        argv = call["argv"]
+        if "--resume" not in argv:
+            return ""
+        return argv[argv.index("--resume") + 1]
+
+    def test_quota_after_tools_resumes_same_session_on_next_key(self):
+        rc, calls = self.run_wrapper(
+            [{"rc": 1, "output": QUOTA_AFTER_TOOLS}, {"rc": 0, "output": RESUMED_SUCCESS}],
+            LLM_API_KEY="company-key-one",
+            LLM_API_KEY_2="company-key-two",
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls), 2)
+        session = QUOTA_AFTER_TOOLS["session_id"]
+        self.assertEqual(self.resume_session_of(calls[0]), "")
+        self.assertEqual(self.resume_session_of(calls[1]), session)
+        self.assertEqual(calls[1]["LLM_API_KEY"], "company-key-two")
+        self.assertEqual(calls[1]["argv"][calls[1]["argv"].index("--model") + 1], "claude-sonnet-5")
+        errors = self.err.read_text(encoding="utf-8")
+        self.assertIn("key 1/2: credit after 4 turns; resuming same session on key 2", errors)
+        self.assertNotIn("company-key-one", errors)
+        self.assertNotIn("company-key-two", errors)
+        self.assertNotIn("company-key-one", self.out.read_text(encoding="utf-8"))
+
+    def test_two_quota_after_tools_fall_back_to_free_model_resuming_same_session(self):
+        rc, calls = self.run_wrapper(
+            [
+                {"rc": 1, "output": QUOTA_AFTER_TOOLS},
+                {"rc": 1, "output": QUOTA_AFTER_TOOLS},
+                {"rc": 0, "output": RESUMED_SUCCESS},
+            ],
+            LLM_API_KEY="company-key-one",
+            LLM_API_KEY_2="company-key-two",
+            LLM_FALLBACK_MODEL="deepseek-flash-latest",
+            LLM_FALLBACK_AFTER="2",
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls), 3)
+        session = QUOTA_AFTER_TOOLS["session_id"]
+        self.assertEqual(
+            [self.resume_session_of(call) for call in calls],
+            ["", session, session],
+        )
+        self.assertEqual(
+            [call["argv"][call["argv"].index("--model") + 1] for call in calls],
+            ["claude-sonnet-5", "claude-sonnet-5", "deepseek-flash-latest"],
+        )
+        errors = self.err.read_text(encoding="utf-8")
+        self.assertIn("key 1/2: credit after 4 turns; resuming same session on key 2", errors)
+        self.assertIn(
+            "key 2/2: credit after 4 turns; switching to fallback model deepseek-flash-latest "
+            "and resuming same session",
+            errors,
+        )
+
+    def test_resume_keeps_the_known_session_when_a_refusal_omits_its_id(self):
+        refused = {key: value for key, value in QUOTA_AFTER_TOOLS.items() if key != "session_id"}
+        refused["num_turns"] = 0
+        rc, calls = self.run_wrapper(
+            [
+                {"rc": 1, "output": QUOTA_AFTER_TOOLS},
+                {"rc": 1, "output": refused},
+                {"rc": 0, "output": RESUMED_SUCCESS},
+            ],
+            LLM_API_KEY="company-key-one",
+            LLM_API_KEY_2="company-key-two",
+            LLM_FALLBACK_MODEL="deepseek-flash-latest",
+            LLM_FALLBACK_AFTER="2",
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls), 3)
+        session = QUOTA_AFTER_TOOLS["session_id"]
+        self.assertEqual(
+            [self.resume_session_of(call) for call in calls],
+            ["", session, session],
+        )
+        self.assertEqual(calls[2]["argv"][calls[2]["argv"].index("--model") + 1], "deepseek-flash-latest")
+        errors = self.err.read_text(encoding="utf-8")
+        self.assertIn(
+            "key 2/2: credit before any tool turn; switching to fallback model "
+            "deepseek-flash-latest and resuming same session",
+            errors,
+        )
+
+    def test_no_resume_after_tools_for_a_non_quota_error(self):
+        broken = {
+            "type": "result",
+            "subtype": "error",
+            "is_error": True,
+            "num_turns": 4,
+            "session_id": QUOTA_AFTER_TOOLS["session_id"],
+            "result": "Execution error: the screen tool failed",
+        }
+        rc, calls = self.run_wrapper(
+            [{"rc": 1, "output": broken}, {"rc": 0, "output": RESUMED_SUCCESS}],
+            LLM_API_KEY="company-key-one",
+            LLM_API_KEY_2="company-key-two",
+            LLM_FALLBACK_MODEL="deepseek-flash-latest",
+        )
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self.resume_session_of(calls[0]), "")
 
     def test_numbered_only_keys_work_and_unused_keys_are_not_in_child_env(self):
         rc, calls = self.run_wrapper(
@@ -305,6 +430,15 @@ class Failover(unittest.TestCase):
             },
         )
         self.assertEqual(keys, ["one", "two", "twenty"])
+
+
+class ResumeCommand(unittest.TestCase):
+    def test_resume_replaces_the_original_prompt_and_appends_the_session(self):
+        cmd = ["claude", "-p", "original brief", "--model", "claude-sonnet-5", "--max-turns", "200"]
+        out = agent_with_keys.command_for_resume(cmd, "sess-1")
+        self.assertEqual(out[0:3], ["claude", "-p", agent_with_keys.RESUME_PROMPT])
+        self.assertEqual(out[-2:], ["--resume", "sess-1"])
+        self.assertEqual(cmd[2], "original brief")
 
 
 class Wiring(unittest.TestCase):

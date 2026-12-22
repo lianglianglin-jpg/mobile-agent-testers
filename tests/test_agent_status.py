@@ -60,6 +60,7 @@ class Classify(unittest.TestCase):
         expected = {
             "401 Invalid token": "auth",
             "HTTP 403 Forbidden": "auth",
+            "API Error: 403 Not enough quota to pre-consume for this request": "credit",
             "Quota exceeded. Check your plan and billing details.": "credit",
             "Insufficient quota for this account": "credit",
             "Rate limit exceeded": "rate_limit",
@@ -171,3 +172,4 @@ class Wiring(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

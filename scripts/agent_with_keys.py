@@ -3,13 +3,13 @@
 
 GitHub Actions can pass ``LLM_API_KEY`` and ``LLM_API_KEY_2`` through
 ``LLM_API_KEY_10`` (the wrapper itself supports up to 20 numbered keys locally).
-A key is replaced only when the attempt failed before any agent tool turn and
-the failure is an authentication, credit/quota, rate-limit or usage-limit
-error.  When ``LLM_FALLBACK_MODEL`` is set and the first
-``LLM_FALLBACK_AFTER`` keys (default 2) hit a quota, usage or rate limit before
-any tool turn, the wrapper tries that fallback model instead.  Once an agent
-has made a tool turn, the run is never restarted, so an exhausted key cannot
-double-charge the next account for work already done.
+A key is replaced when an attempt fails before any tool turn and the failure is an
+authentication, credit/quota, rate-limit or usage-limit error.  When
+``LLM_FALLBACK_MODEL`` is set and the first ``LLM_FALLBACK_AFTER`` keys (default 2)
+hit a quota, usage or rate limit, the wrapper tries that fallback model instead.
+After Claude tools have started, only a quota/usage/rate-limit failure with a saved
+session id is resumed on the next key or fallback model, so completed tool actions
+are not restarted.
 
 No key is written to stdout, stderr or a result file by this wrapper.
 """
@@ -27,6 +27,11 @@ import agent_status  # noqa: E402
 MAX_KEYS = 20
 RETRYABLE = {"auth", "credit", "rate_limit", "usage_limit"}
 MODEL_LIMIT_STATUSES = {"credit", "rate_limit", "usage_limit"}
+RESUME_PROMPT = (
+    "Continue the same task from the exact point where the previous API request stopped. "
+    "The last request was refused before it completed. Do not repeat actions that already "
+    "succeeded; inspect the current screen first, then continue until the final report."
+)
 NUMBERED_KEY = re.compile(r"^(?:LLM|OPENAI|CODEX|GEMINI)_API_KEY_\d+$")
 ANTHROPIC_MODEL_SLOTS = (
     "ANTHROPIC_MODEL",
@@ -118,6 +123,24 @@ def command_for_model(cmd, model):
     return out
 
 
+def turn_note(turns):
+    if not turns:
+        return "before any tool turn"
+    unit = "turn" if turns == 1 else "turns"
+    return f"after {turns} {unit}"
+
+
+def command_for_resume(cmd, session_id):
+    """Resume the saved Claude session instead of re-running its original prompt."""
+    out = list(cmd)
+    for index, arg in enumerate(out[:-1]):
+        if arg in ("-p", "--print") and not out[index + 1].startswith("-"):
+            out[index + 1] = RESUME_PROMPT
+            break
+    out.extend(["--resume", session_id])
+    return out
+
+
 def env_for_model(env, model, cli):
     if not model:
         return env
@@ -197,15 +220,6 @@ def main(argv=None):
     if not keys:
         return run_child(cmd, child_env(base, var, ""), out_path, err_path)
 
-    def attempt(model, key):
-        argv = command_for_model(cmd, model)
-        env = env_for_model(child_env(base, var, key), model, cli)
-        code = run_child(argv, env, out_path, err_path)
-        status, details = agent_status.classify(out_path, err_path)
-        turns = details.get("num_turns")
-        before_tools = turns is None or turns == 0
-        return code, status, before_tools
-
     if len(keys) == 1 and not fallback_model:
         return run_child(cmd, child_env(base, var, keys[0]), out_path, err_path)
 
@@ -214,48 +228,112 @@ def main(argv=None):
     auth_failed = set()
     saw_model_limit = False
     rc = 1
+    session_id = ""
+    tools_started = False
+
+    def attempt(model, key, resume_session=""):
+        argv = command_for_model(cmd, model)
+        if resume_session:
+            argv = command_for_resume(argv, resume_session)
+        env = env_for_model(child_env(base, var, key), model, cli)
+        code = run_child(argv, env, out_path, err_path)
+        status, details = agent_status.classify(out_path, err_path)
+        turns = details.get("num_turns")
+        before_tools = turns is None or turns == 0
+        attempt_session = str(details.get("session_id") or "")
+        return code, status, before_tools, attempt_session, turns
+
+    def main_attempt(model, key, resume_session=""):
+        nonlocal rc, session_id, tools_started
+        rc, status, before_tools, attempt_session, turns = attempt(model, key, resume_session)
+        if attempt_session:
+            session_id = attempt_session
+        elif not tools_started:
+            session_id = ""
+        if not before_tools:
+            tools_started = True
+        return status, before_tools, turns
+
+    def run_fallback(fallback_keys, resume_session=""):
+        nonlocal rc, session_id, tools_started
+        fb_resume = resume_session
+        for fallback_index, fallback_key in enumerate(fallback_keys, 1):
+            rc, fb_status, fb_before, fb_session, fb_turns = attempt(fallback_model, fallback_key, fb_resume)
+            if fb_session:
+                session_id = fb_session
+            if not fb_before:
+                tools_started = True
+            resume_available = tools_started and cli == "claude" and bool(session_id)
+            retryable = fb_status in RETRYABLE and (resume_available or (fb_before and not tools_started))
+            if retryable:
+                if fallback_index < len(fallback_keys):
+                    if resume_available:
+                        notes.append(
+                            f"[agent_with_keys] fallback model {fallback_model} "
+                            f"key {fallback_index}/{len(fallback_keys)}: {fb_status} "
+                            f"{turn_note(fb_turns)}; resuming same session on key {fallback_index + 1}"
+                        )
+                        fb_resume = session_id
+                    else:
+                        notes.append(
+                            f"[agent_with_keys] fallback model {fallback_model} "
+                            f"key {fallback_index}/{len(fallback_keys)}: {fb_status} "
+                            f"{turn_note(fb_turns)}; trying key {fallback_index + 1}"
+                        )
+                        fb_resume = ""
+                    continue
+                notes.append(
+                    f"[agent_with_keys] fallback model {fallback_model} "
+                    f"key {fallback_index}/{len(fallback_keys)}: {fb_status} "
+                    f"{turn_note(fb_turns)}; no more keys"
+                )
+            break
+        append_notes(err_path, notes)
+        return rc
 
     for index, key in enumerate(paid_keys, 1):
-        rc, status, before_tools = attempt(primary_model, key)
+        resume_session = session_id if (tools_started and cli == "claude") else ""
+        status, before_tools, turns = main_attempt(primary_model, key, resume_session)
         if status == "auth":
             auth_failed.add(key)
         if status in MODEL_LIMIT_STATUSES:
             saw_model_limit = True
-        if status in RETRYABLE and before_tools:
+        resume_available = tools_started and cli == "claude" and bool(session_id)
+
+        if status in RETRYABLE and (before_tools or resume_available):
             if index < len(paid_keys):
-                notes.append(
-                    f"[agent_with_keys] key {index}/{len(paid_keys)}: {status} "
-                    f"before any tool turn; trying key {index + 1}"
-                )
+                if resume_available:
+                    notes.append(
+                        f"[agent_with_keys] key {index}/{len(paid_keys)}: {status} "
+                        f"{turn_note(turns)}; resuming same session on key {index + 1}"
+                    )
+                else:
+                    notes.append(
+                        f"[agent_with_keys] key {index}/{len(paid_keys)}: {status} "
+                        f"before any tool turn; trying key {index + 1}"
+                    )
+                    session_id = ""
                 continue
-            if fallback_model:
+            if fallback_model and not resume_available:
                 fallback_keys = [value for value in paid_keys if value not in auth_failed]
                 if fallback_keys and (saw_model_limit or status in MODEL_LIMIT_STATUSES):
                     notes.append(
                         f"[agent_with_keys] key {index}/{len(paid_keys)}: {status} "
                         f"before any tool turn; switching to fallback model {fallback_model}"
                     )
-                    for fallback_index, fallback_key in enumerate(fallback_keys, 1):
-                        rc, fb_status, fb_before_tools = attempt(fallback_model, fallback_key)
-                        if fb_status in RETRYABLE and fb_before_tools:
-                            if fallback_index < len(fallback_keys):
-                                notes.append(
-                                    f"[agent_with_keys] fallback model {fallback_model} "
-                                    f"key {fallback_index}/{len(fallback_keys)}: {fb_status} "
-                                    f"before any tool turn; trying key {fallback_index + 1}"
-                                )
-                                continue
-                            notes.append(
-                                f"[agent_with_keys] fallback model {fallback_model} "
-                                f"key {fallback_index}/{len(fallback_keys)}: {fb_status} "
-                                "before any tool turn; no more keys"
-                            )
-                        break
-                    append_notes(err_path, notes)
-                    return rc
+                    return run_fallback(fallback_keys)
+            if fallback_model and resume_available and status in MODEL_LIMIT_STATUSES:
+                fallback_keys = [value for value in paid_keys if value not in auth_failed]
+                if fallback_keys:
+                    notes.append(
+                        f"[agent_with_keys] key {index}/{len(paid_keys)}: {status} "
+                        f"{turn_note(turns)}; switching to fallback model {fallback_model} "
+                        "and resuming same session"
+                    )
+                    return run_fallback(fallback_keys, session_id)
             notes.append(
                 f"[agent_with_keys] key {index}/{len(paid_keys)}: {status} "
-                "before any tool turn; no more keys"
+                f"{turn_note(turns)}; no more keys"
             )
         append_notes(err_path, notes)
         return rc

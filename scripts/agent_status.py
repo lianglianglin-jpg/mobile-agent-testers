@@ -14,11 +14,11 @@ import json, os, re, sys
 # (status, regex on the agent's final message and its stderr), first match wins
 PATTERNS = [
     ("usage_limit", r"hit your (?:[\w-]+ )?limit|usage limit|limit reached|weekly limit"),
+    ("credit", r"credit balance is too low|not enough quota|pre-consume|insufficient[_ ](?:credit|balance|quota|funds)|insufficient.*quota|"
+               r"quota exceeded|exceeded (?:your )?current quota|no credit left|out of credit|billing|payment required|http 402"),
     ("auth", r"invalid api key|invalid token|token expired|authentication_error|oauth token|please run /login|api error: 401|"
              r"invalid bearer token|not logged in|incorrect api key|invalid_api_key|401 unauthorized|"
              r"provider\.auth|http 401|api key not valid|api_key_invalid|http 403|forbidden"),
-    ("credit", r"credit balance is too low|insufficient[_ ](?:credit|balance|quota|funds)|insufficient.*quota|"
-               r"quota exceeded|exceeded (?:your )?current quota|no credit left|out of credit|billing|payment required|http 402"),
     ("rate_limit", r"rate_limit_error|rate_limit_exceeded|rate limit|api error: 429|too many requests|http 429|resource_exhausted"),
     ("overloaded", r"overloaded_error|api error: 529|overloaded|http 529"),
 ]
@@ -66,6 +66,9 @@ def classify(output_path, errors_path):
         for key in ("num_turns", "total_cost_usd"):
             if isinstance(data.get(key), (int, float)) and not isinstance(data.get(key), bool):
                 details[key] = data[key]
+        session_id = data.get("session_id")
+        if isinstance(session_id, str) and session_id.strip():
+            details["session_id"] = session_id.strip()
         if data.get("subtype") == "success" and not data.get("is_error"):
             return "finished", details
         if data.get("subtype") == "error_max_turns":
