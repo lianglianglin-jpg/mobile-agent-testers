@@ -247,6 +247,8 @@ class RunAgentToolScope(unittest.TestCase):
             (work / "scripts" / "web").mkdir(parents=True)
             shutil.copy(ROOT / "scripts" / "llm_env.sh", work / "scripts" / "llm_env.sh")
             shutil.copy(ROOT / "scripts" / "tester_env.sh", work / "scripts" / "tester_env.sh")
+            shutil.copy(ROOT / "scripts" / "agent_status.py", work / "scripts" / "agent_status.py")
+            shutil.copy(ROOT / "scripts" / "agent_with_keys.py", work / "scripts" / "agent_with_keys.py")
             shutil.copy(ROOT / "scripts" / "web" / "run_agent.sh", work / "scripts" / "web" / "run_agent.sh")
             shutil.copy(ROOT / "SYSTEM_PROMPT.md", work / "SYSTEM_PROMPT.md")   # read by llm_env.sh
 
@@ -254,6 +256,7 @@ class RunAgentToolScope(unittest.TestCase):
             pid_file = work / "browser.pid"
 
             fake_python = bin_dir / "python3"
+            real_python = sys.executable.replace("\\", "/")
             fake_python.write_text(
                 "#!/usr/bin/env bash\n"
                 'if [ "${1:-}" = "scripts/web/browser.py" ]; then\n'
@@ -262,6 +265,9 @@ class RunAgentToolScope(unittest.TestCase):
                 "    ping) exit 0 ;;\n"
                 '    stop) [ -f "$FAKE_BROWSER_PID" ] && kill "$(cat "$FAKE_BROWSER_PID")" 2>/dev/null || true; exit 0 ;;\n'
                 "  esac\n"
+                "fi\n"
+                'if [ "${1:-}" = "scripts/agent_with_keys.py" ]; then\n'
+                f'  exec "{real_python}" "$@"\n'
                 "fi\n"
                 "exit 0\n",
                 encoding="utf-8",

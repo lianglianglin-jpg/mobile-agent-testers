@@ -434,10 +434,10 @@ class ModelInput(unittest.TestCase):
         self.assertIn("llm_base_url", out.stderr)
 
     def test_android_runs_opencode_with_the_same_allowed_list(self):
-        call = ANDROID[ANDROID.index("agent_run() {"):ANDROID.index("# The map maker's agent")]
+        call = ANDROID[ANDROID.index("agent_exec() {"):ANDROID.index("# The map maker's agent")]
         self.assertIn('python3 scripts/opencode_agent.py --model "$OPENCODE_MODEL" --max-turns "$2"', call)
         self.assertEqual(call.count('--allowed "$ALLOWED"'), 3)   # Codex, Gemini and OpenCode
-        self.assertIn('PATH="$PWD/scripts/android/shim:$PATH" python3 scripts/opencode_agent.py', call)   # taps traced
+        self.assertIn('PATH="$PWD/scripts/android/shim:$PATH" python3 scripts/agent_with_keys.py', call)   # taps traced
         self.assertIn('[ "${AGENT_CLI:-claude}" = claude ]; then', ANDROID)   # no Haiku step but on Claude Code
 
     def test_ios_and_web_refuse_opencode_for_now(self):

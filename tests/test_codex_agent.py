@@ -357,10 +357,10 @@ class ModelInput(unittest.TestCase):
             self.assertEqual(bad_out.returncode, 3, bad_env)
 
     def test_android_runs_codex_with_the_same_allowed_list(self):
-        call = ANDROID[ANDROID.index("agent_run() {"):ANDROID.index("# The map maker's agent")]
+        call = ANDROID[ANDROID.index("agent_exec() {"):ANDROID.index("# The map maker's agent")]
         self.assertIn('python3 scripts/codex_agent.py --model "${CODEX_MODEL:-}" --max-turns "$2"', call)
         self.assertIn('--allowed "$ALLOWED"', call)
-        self.assertIn('PATH="$PWD/scripts/android/shim:$PATH" python3 scripts/codex_agent.py', call)   # taps still traced
+        self.assertIn('PATH="$PWD/scripts/android/shim:$PATH" python3 scripts/agent_with_keys.py', call)   # taps still traced
         self.assertEqual(ANDROID.count("claude -p"), 1)
         self.assertEqual(ANDROID.count("agent_run \""), 2)
 
@@ -382,7 +382,7 @@ class WebAndIosRun(unittest.TestCase):
             work, bin_dir = tmp / "work", tmp / "bin"
             bin_dir.mkdir()
             for rel in ("scripts/llm_env.sh", *RUN_SCRIPTS, "scripts/web/run_agent.sh", "scripts/codex_agent.py",
-                        "scripts/agent_status.py", "scripts/web/gesture.sh", "scripts/web/screen.py",
+                        "scripts/agent_status.py", "scripts/agent_with_keys.py", "scripts/web/gesture.sh", "scripts/web/screen.py",
                         "scripts/web/type.py", "SYSTEM_PROMPT.md"):
                 (work / rel).parent.mkdir(parents=True, exist_ok=True)
                 (work / rel).write_bytes((ROOT / rel).read_bytes())
@@ -429,7 +429,7 @@ class WebAndIosRun(unittest.TestCase):
             work, bin_dir = tmp / "work", tmp / "bin"
             bin_dir.mkdir()
             for rel in ("scripts/llm_env.sh", *RUN_SCRIPTS, "scripts/ios/run_agent.sh", "scripts/codex_agent.py",
-                        "scripts/agent_status.py", "scripts/ios/gesture.sh", "scripts/ios/screen.py",
+                        "scripts/agent_status.py", "scripts/agent_with_keys.py", "scripts/ios/gesture.sh", "scripts/ios/screen.py",
                         "scripts/ios/type.py", "SYSTEM_PROMPT.md"):
                 (work / rel).parent.mkdir(parents=True, exist_ok=True)
                 (work / rel).write_bytes((ROOT / rel).read_bytes())

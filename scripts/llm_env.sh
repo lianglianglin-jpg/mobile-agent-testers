@@ -18,6 +18,36 @@ AGENT_TOOLS="${AGENT_TOOLS:-Bash,Read,Write,Edit}"
 AGENT_SYSTEM_PROMPT=$(cat "$(dirname "${BASH_SOURCE[0]}")/../SYSTEM_PROMPT.md") \
   || { echo "SYSTEM_PROMPT.md is missing next to scripts/" >&2; return 1; }
 
+# API keys may be numbered: LLM_API_KEY, LLM_API_KEY_2 ... LLM_API_KEY_20.
+llm_has_key() {
+  local prefix="$1"
+  local name
+  local index
+  [ -n "${!prefix:-}" ] && return 0
+  for index in {2..20}; do
+    name="${prefix}_${index}"
+    [ -n "${!name:-}" ] && return 0
+  done
+  return 1
+}
+llm_first_key() {
+  local prefix="$1"
+  local name
+  local index
+  if [ -n "${!prefix:-}" ]; then
+    printf '%s' "${!prefix}"
+    return 0
+  fi
+  for index in {2..20}; do
+    name="${prefix}_${index}"
+    if [ -n "${!name:-}" ]; then
+      printf '%s' "${!name}"
+      return 0
+    fi
+  done
+  return 1
+}
+
 # MAX_BUDGET_USD: Claude Code stops an agent that has spent this much. A tester costs $0.13 to $0.56 on Sonnet
 # (docs/runs/), so 3 only stops one that went wrong. 0: no limit. With llm_base_url there is no default,
 # as Claude Code does not know the provider's prices. Codex and Gemini CLI report no cost: LOOP_LIMIT
@@ -44,7 +74,7 @@ case "${MODEL:-}" in
         echo "llm_base_url is set: write codex:<model>, with the provider's model or deployment name" >&2
         return 1
       fi
-      if [ -z "${LLM_API_KEY:-}${CODEX_API_KEY:-}${OPENAI_API_KEY:-}" ]; then
+      if ! llm_has_key LLM_API_KEY && ! llm_has_key CODEX_API_KEY && ! llm_has_key OPENAI_API_KEY; then
         echo "llm_base_url is set, but the LLM_API_KEY secret is empty" >&2
         return 1
       fi
@@ -52,7 +82,7 @@ case "${MODEL:-}" in
       echo "Agent: Codex CLI, model ${CODEX_MODEL} through ${llm_host##*@}"
       return 0
     fi
-    if [ -z "${CODEX_API_KEY:-}${OPENAI_API_KEY:-}${CODEX_AUTH_FILE:-}" ]; then
+    if ! llm_has_key CODEX_API_KEY && ! llm_has_key OPENAI_API_KEY && [ -z "${CODEX_AUTH_FILE:-}" ]; then
       echo "model ${MODEL} runs Codex CLI, but the OPENAI_API_KEY secret is empty" >&2
       return 1
     fi
@@ -69,7 +99,7 @@ case "${MODEL:-}" in
       echo "model ${MODEL} runs Gemini CLI: leave llm_base_url empty" >&2
       return 1
     fi
-    if [ -z "${GEMINI_API_KEY:-}${GOOGLE_API_KEY:-}${GEMINI_AUTH_FILE:-}" ]; then
+    if ! llm_has_key GEMINI_API_KEY && ! llm_has_key GOOGLE_API_KEY && [ -z "${GEMINI_AUTH_FILE:-}" ]; then
       echo "model ${MODEL} runs Gemini CLI, but the GEMINI_API_KEY secret is empty" >&2
       return 1
     fi
@@ -91,7 +121,7 @@ case "${MODEL:-}" in
       echo "model ${MODEL} runs OpenCode: leave llm_base_url empty" >&2
       return 1
     fi
-    if [ -z "${LLM_API_KEY:-}" ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+    if ! llm_has_key LLM_API_KEY && [ "${GITHUB_ACTIONS:-}" = true ]; then
       echo "model ${MODEL} runs OpenCode, but the LLM_API_KEY secret is empty" >&2
       return 1
     fi
@@ -101,7 +131,7 @@ esac
 export AGENT_CLI
 
 if [ -n "${LLM_BASE_URL:-}" ]; then
-  if [ -z "${LLM_API_KEY:-}" ]; then
+  if ! llm_has_key LLM_API_KEY; then
     echo "llm_base_url is set, but the LLM_API_KEY secret is empty" >&2
     return 1
   fi
@@ -110,7 +140,15 @@ if [ -n "${LLM_BASE_URL:-}" ]; then
       echo "llm_base_url is set: put the provider's model name in the model input, not '${MODEL:-}'" >&2
       return 1 ;;
   esac
-  export ANTHROPIC_BASE_URL="${LLM_BASE_URL%/}" ANTHROPIC_AUTH_TOKEN="$LLM_API_KEY" ANTHROPIC_API_KEY=""
+  # Claude Code appends /v1/messages to ANTHROPIC_BASE_URL.  Accept the common
+  # provider base URL ending in /v1 (for example https://host/v1) without
+  # producing /v1/v1/messages.
+  ANTHROPIC_BASE_URL="${LLM_BASE_URL%/}"
+  case "$ANTHROPIC_BASE_URL" in
+    */v1) ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL%/v1}" ;;
+  esac
+  ANTHROPIC_AUTH_TOKEN="$(llm_first_key LLM_API_KEY)"
+  export ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY=""
   unset CLAUDE_CODE_OAUTH_TOKEN
   # Claude Code also sends small background requests (titles, summaries) to its
   # "haiku" slot: the provider only knows MODEL, so every slot uses it

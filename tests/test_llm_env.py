@@ -72,6 +72,35 @@ class LlmEnv(unittest.TestCase):
             self.assertGreater(calls, 0, runner)
             self.assertEqual(text.count('--tools "$AGENT_TOOLS"'), calls, runner)
 
+    def test_company_v1_url_is_normalized_for_claude_code(self):
+        out = source(LLM_BASE_URL="https://crs.skyunion.net/v1", LLM_API_KEY="company-key",
+                     MODEL="claude-sonnet-5")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        v = values(out)
+        self.assertEqual(v["ANTHROPIC_BASE_URL"], "https://crs.skyunion.net")
+        self.assertEqual(v["ANTHROPIC_AUTH_TOKEN"], "company-key")
+        self.assertEqual(v["ANTHROPIC_MODEL"], "claude-sonnet-5")
+
+    def test_numbered_fallback_key_works_without_primary_key(self):
+        out = source(LLM_BASE_URL="https://crs.skyunion.net/v1", LLM_API_KEY_2="company-second",
+                     MODEL="claude-sonnet-5")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(values(out)["ANTHROPIC_AUTH_TOKEN"], "company-second")
+
+    def test_numbered_key_is_not_written_to_the_log(self):
+        out = source(show=False, LLM_BASE_URL="https://crs.skyunion.net/v1",
+                     LLM_API_KEY_2="company-second", MODEL="claude-sonnet-5")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.strip(), "Model claude-sonnet-5 through crs.skyunion.net")
+        self.assertNotIn("company-second", out.stdout + out.stderr)
+
+    def test_codex_custom_gateway_accepts_numbered_llm_key(self):
+        out = source(MODEL="codex:claude-sonnet-5", LLM_BASE_URL="https://crs.skyunion.net/v1",
+                     LLM_API_KEY_2="company-second")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("through crs.skyunion.net", out.stdout)
+        self.assertNotIn("company-second", out.stdout + out.stderr)
+
     def test_missing_key_stops_the_agent(self):
         out = source(LLM_BASE_URL="https://api.moonshot.ai/anthropic", MODEL="provider-model")
         self.assertEqual(out.returncode, 3)

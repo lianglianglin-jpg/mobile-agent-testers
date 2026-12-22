@@ -14,11 +14,12 @@ import json, os, re, sys
 # (status, regex on the agent's final message and its stderr), first match wins
 PATTERNS = [
     ("usage_limit", r"hit your (?:[\w-]+ )?limit|usage limit|limit reached|weekly limit"),
-    ("auth", r"invalid api key|authentication_error|oauth token|please run /login|api error: 401|"
+    ("auth", r"invalid api key|invalid token|token expired|authentication_error|oauth token|please run /login|api error: 401|"
              r"invalid bearer token|not logged in|incorrect api key|invalid_api_key|401 unauthorized|"
-             r"provider\.auth|http 401|api key not valid|api_key_invalid"),
-    ("credit", r"credit balance is too low|insufficient[_ ](?:credit|balance|quota)|billing|http 402"),
-    ("rate_limit", r"rate_limit_error|rate_limit_exceeded|api error: 429|too many requests|http 429|resource_exhausted"),
+             r"provider\.auth|http 401|api key not valid|api_key_invalid|http 403|forbidden"),
+    ("credit", r"credit balance is too low|insufficient[_ ](?:credit|balance|quota|funds)|insufficient.*quota|"
+               r"quota exceeded|exceeded (?:your )?current quota|no credit left|out of credit|billing|payment required|http 402"),
+    ("rate_limit", r"rate_limit_error|rate_limit_exceeded|rate limit|api error: 429|too many requests|http 429|resource_exhausted"),
     ("overloaded", r"overloaded_error|api error: 529|overloaded|http 529"),
 ]
 PROBLEMS = {
@@ -71,7 +72,7 @@ def classify(output_path, errors_path):
             return "max_turns", details
         if data.get("subtype") == "error_max_budget_usd":
             return "max_budget", details
-    result = data.get("result") if isinstance(data, dict) else raw
+    result = data.get("result") if isinstance(data, dict) and "result" in data else raw
     text = ("" if result is None else str(result)) + "\n" + errors
     for status, pattern in PATTERNS:
         if re.search(pattern, str(text), re.I):

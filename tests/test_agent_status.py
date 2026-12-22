@@ -54,6 +54,27 @@ class Classify(unittest.TestCase):
         self.assertEqual(self.status(result('API Error: 429 {"type":"rate_limit_error"}'))[0], "rate_limit")
         self.assertEqual(self.status(result('API Error: 529 {"type":"overloaded_error"}'))[0], "overloaded")
 
+    def test_company_gateway_errors_are_retryable_statuses(self):
+        def result(text):
+            return {"type": "result", "subtype": "error", "is_error": True, "result": text}
+        expected = {
+            "401 Invalid token": "auth",
+            "HTTP 403 Forbidden": "auth",
+            "Quota exceeded. Check your plan and billing details.": "credit",
+            "Insufficient quota for this account": "credit",
+            "Rate limit exceeded": "rate_limit",
+        }
+        for text, status in expected.items():
+            with self.subTest(text=text):
+                self.assertEqual(self.status(result(text))[0], status)
+
+    def test_error_object_without_result_field_is_classified(self):
+        status, _ = self.status(
+            {"type": "result", "subtype": "error", "is_error": True,
+             "error": {"message": "Invalid token", "code": 401}}
+        )
+        self.assertEqual(status, "auth")
+
     def test_no_output(self):
         self.assertEqual(self.status(None)[0], "no_output")
         self.assertEqual(self.status("", "")[0], "no_output")

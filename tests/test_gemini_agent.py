@@ -281,9 +281,9 @@ class ModelInput(unittest.TestCase):
         self.assertIn("llm_base_url", out.stderr)
 
     def test_android_runs_gemini_with_the_same_allowed_list(self):
-        call = ANDROID[ANDROID.index("agent_run() {"):ANDROID.index("# The map maker's agent")]
-        self.assertIn('PATH="$PWD/scripts/android/shim:$PATH" python3 scripts/gemini_agent.py '
-                      '--model "${GEMINI_MODEL:-}" --max-turns "$2"', call)   # taps still traced
+        call = ANDROID[ANDROID.index("agent_exec() {"):ANDROID.index("# The map maker's agent")]
+        self.assertIn('PATH="$PWD/scripts/android/shim:$PATH" python3 scripts/agent_with_keys.py', call)   # taps still traced
+        self.assertIn('python3 scripts/gemini_agent.py --model "${GEMINI_MODEL:-}" --max-turns "$2"', call)
 
     def test_ios_and_web_run_gemini_and_refuse_only_opencode(self):
         for platform in ("ios", "web"):
@@ -294,7 +294,7 @@ class ModelInput(unittest.TestCase):
             self.assertIn('elif [ "$AGENT_CLI" = gemini ]; then\n'
                           '  # Gemini CLI (model gemini:<model>): the same commands and files, through '
                           'scripts/gemini_agent.py.\n'
-                          '  python3 scripts/gemini_agent.py --model "${GEMINI_MODEL:-}" --max-turns 400 '
+                          '  agent_exec python3 scripts/gemini_agent.py --model "${GEMINI_MODEL:-}" --max-turns 400 '
                           '--allowed "$ALLOWED"', text, platform)
 
     def test_web_runs_gemini_with_its_tools_by_full_path(self):
@@ -302,7 +302,7 @@ class ModelInput(unittest.TestCase):
         work, bin_dir = tmp / "work", tmp / "bin"
         bin_dir.mkdir()
         for rel in ("scripts/llm_env.sh", *RUN_SCRIPTS, "scripts/web/run_agent.sh", "scripts/gemini_agent.py", "scripts/codex_agent.py",
-                    "scripts/agent_status.py", "scripts/web/gesture.sh", "scripts/web/screen.py", "scripts/web/type.py",
+                    "scripts/agent_status.py", "scripts/agent_with_keys.py", "scripts/web/gesture.sh", "scripts/web/screen.py", "scripts/web/type.py",
                     "SYSTEM_PROMPT.md"):
             (work / rel).parent.mkdir(parents=True, exist_ok=True)
             (work / rel).write_bytes((ROOT / rel).read_bytes())
@@ -355,7 +355,7 @@ class ModelInput(unittest.TestCase):
         work, bin_dir = tmp / "work", tmp / "bin"
         bin_dir.mkdir()
         for rel in ("scripts/llm_env.sh", *RUN_SCRIPTS, "scripts/ios/run_agent.sh", "scripts/gemini_agent.py", "scripts/codex_agent.py",
-                    "scripts/agent_status.py", "scripts/ios/gesture.sh", "scripts/ios/screen.py", "scripts/ios/type.py",
+                    "scripts/agent_status.py", "scripts/agent_with_keys.py", "scripts/ios/gesture.sh", "scripts/ios/screen.py", "scripts/ios/type.py",
                     "SYSTEM_PROMPT.md"):
             (work / rel).parent.mkdir(parents=True, exist_ok=True)
             (work / rel).write_bytes((ROOT / rel).read_bytes())

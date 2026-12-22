@@ -44,23 +44,23 @@ ALLOWED="Bash(bash scripts/web/gesture.sh:*),Bash(python3 scripts/web/screen.py:
 # shellcheck source=scripts/tester_env.sh
 source scripts/tester_env.sh
 PROMPT="Read $BRIEF and personas.json, then do the mission until the final report. PERSONA=$PERSONA PLATFORM=web URL=$WEB_URL. Device: $DEVICE, theme ${THEME:-light}${A11Y}, language $LOCALE.$ACCOUNT_NOTE The site is already open in the phone's browser: use the commands of the brief directly. Report anything that does not fit this screen (cut text, off-screen buttons, content under fixed bars, sideways scrolling, broken layout)."
+agent_exec() {
+  python3 scripts/agent_with_keys.py --out results/agent-output.json --err results/agent-errors.txt -- "$@"
+}
 if [ "$AGENT_CLI" = codex ]; then
   # Codex CLI (model codex:<model>): the same commands and files, through scripts/codex_agent.py.
   # The tools reach the browser on 127.0.0.1, so they run outside Codex's sandbox, by full path.
-  python3 scripts/codex_agent.py --model "${CODEX_MODEL:-}" --max-turns 400 --allowed "$ALLOWED" \
-    --events results/agent-events.jsonl --prompt "$PROMPT" \
-    > results/agent-output.json 2> results/agent-errors.txt
+  agent_exec python3 scripts/codex_agent.py --model "${CODEX_MODEL:-}" --max-turns 400 --allowed "$ALLOWED" \
+    --events results/agent-events.jsonl --prompt "$PROMPT"
 elif [ "$AGENT_CLI" = gemini ]; then
   # Gemini CLI (model gemini:<model>): the same commands and files, through scripts/gemini_agent.py.
-  python3 scripts/gemini_agent.py --model "${GEMINI_MODEL:-}" --max-turns 400 --allowed "$ALLOWED" \
-    --events results/agent-events.jsonl --prompt "$PROMPT" \
-    > results/agent-output.json 2> results/agent-errors.txt
+  agent_exec python3 scripts/gemini_agent.py --model "${GEMINI_MODEL:-}" --max-turns 400 --allowed "$ALLOWED" \
+    --events results/agent-events.jsonl --prompt "$PROMPT"
 else
   # shellcheck disable=SC2086  # BUDGET_ARGS is two words or none
-  claude -p "$PROMPT" \
+  agent_exec claude -p "$PROMPT" \
     --model "${MODEL:-sonnet}" --max-turns 400 $BUDGET_ARGS --output-format json \
-    --tools "$AGENT_TOOLS" --system-prompt "$AGENT_SYSTEM_PROMPT" --allowedTools "$ALLOWED" \
-    > results/agent-output.json 2> results/agent-errors.txt
+    --tools "$AGENT_TOOLS" --system-prompt "$AGENT_SYSTEM_PROMPT" --allowedTools "$ALLOWED"
 fi
 CODE=$?
 python3 scripts/agent_status.py results/agent-output.json results/agent-errors.txt "$PERSONA" || true

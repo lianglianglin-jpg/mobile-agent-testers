@@ -132,24 +132,24 @@ CODE=0
 # One agent: agent_run <model> <max turns> <prompt>. Claude Code, Codex CLI with model codex:<model>,
 # Gemini CLI with model gemini:<model> or OpenCode with model opencode:<provider>/<model> (scripts/llm_env.sh
 # sets AGENT_CLI): scripts/codex_agent.py, gemini_agent.py and opencode_agent.py give them the same commands and files.
+agent_exec() {
+  PATH="$PWD/scripts/android/shim:$PATH" python3 scripts/agent_with_keys.py \
+    --out results/agent-output.json --err results/agent-errors.txt -- "$@"
+}
 # shellcheck disable=SC2086  # BUDGET_ARGS is two words or none
 agent_run() {
   if [ "${AGENT_CLI:-claude}" = codex ]; then
-    PATH="$PWD/scripts/android/shim:$PATH" python3 scripts/codex_agent.py --model "${CODEX_MODEL:-}" --max-turns "$2" \
-      --allowed "$ALLOWED" --events results/agent-events.jsonl --prompt "$3" \
-      > results/agent-output.json 2> results/agent-errors.txt
+    agent_exec python3 scripts/codex_agent.py --model "${CODEX_MODEL:-}" --max-turns "$2" \
+      --allowed "$ALLOWED" --events results/agent-events.jsonl --prompt "$3"
   elif [ "${AGENT_CLI:-claude}" = gemini ]; then
-    PATH="$PWD/scripts/android/shim:$PATH" python3 scripts/gemini_agent.py --model "${GEMINI_MODEL:-}" --max-turns "$2" \
-      --allowed "$ALLOWED" --events results/agent-events.jsonl --prompt "$3" \
-      > results/agent-output.json 2> results/agent-errors.txt
+    agent_exec python3 scripts/gemini_agent.py --model "${GEMINI_MODEL:-}" --max-turns "$2" \
+      --allowed "$ALLOWED" --events results/agent-events.jsonl --prompt "$3"
   elif [ "${AGENT_CLI:-claude}" = opencode ]; then
-    PATH="$PWD/scripts/android/shim:$PATH" python3 scripts/opencode_agent.py --model "$OPENCODE_MODEL" --max-turns "$2" \
-      --allowed "$ALLOWED" --events results/agent-events.jsonl --prompt "$3" \
-      > results/agent-output.json 2> results/agent-errors.txt
+    agent_exec python3 scripts/opencode_agent.py --model "$OPENCODE_MODEL" --max-turns "$2" \
+      --allowed "$ALLOWED" --events results/agent-events.jsonl --prompt "$3"
   else
-    PATH="$PWD/scripts/android/shim:$PATH" claude -p "$3" \
-      --model "$1" --max-turns "$2" $BUDGET_ARGS --output-format json --tools "$AGENT_TOOLS" --allowedTools "$ALLOWED" --system-prompt "$AGENT_SYSTEM_PROMPT" \
-      > results/agent-output.json 2> results/agent-errors.txt
+    agent_exec claude -p "$3" \
+      --model "$1" --max-turns "$2" $BUDGET_ARGS --output-format json --tools "$AGENT_TOOLS" --allowedTools "$ALLOWED" --system-prompt "$AGENT_SYSTEM_PROMPT"
   fi
 }
 # The map maker's agent, for the forms the robot could not pass: map_agent <model> <folder>
