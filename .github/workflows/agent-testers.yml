@@ -35,6 +35,9 @@ on:
       apk_path:
         description: Path of the .apk produced by android_build
         default: ""
+      prebuilt_apk:
+        description: "Prebuilt APK already uploaded with upload-test-apk.ps1 (name in the relay's packages folder, e.g. game-of-sky.apk); skips the build"
+        default: ""
       ios_build:
         description: "Custom iOS build command or prebuilt download (optional, then set ios_app_path)"
         default: ""
@@ -186,16 +189,22 @@ jobs:
           path: ~/.npm
           key: npm-android-${{ hashFiles('**/package-lock.json') }}
           restore-keys: npm-android-
+      - name: Download uploaded test APK from relay
+        if: inputs.prebuilt_apk != ''
+        env:
+          APK_URL: ${{ format('{0}/apk/{1}', vars.LLM_RELAY_URL, inputs.prebuilt_apk) }}
+          APK_TOKEN: ${{ secrets.LLM_RELAY_TOKEN }}
+        run: |
+          echo "Downloading prebuilt APK: ${{ inputs.prebuilt_apk }}"
+          curl -fsSL --retry 8 --retry-all-errors --retry-delay 5 -C - -H "X-Relay-Token: $APK_TOKEN" -o app.apk "$APK_URL"
+          ls -l app.apk
       - name: Build APK (any framework, log kept private)
+        if: inputs.prebuilt_apk == ''
         env:
           APP_DIR: ${{ inputs.source_repo != '' && format('src/{0}', inputs.app_dir) || inputs.app_dir }}
           BUILD_COMMAND: ${{ inputs.android_build }}
           BUILD_ARGS: ${{ inputs.build_args }}
           BUILD_ARGS_SECRET: ${{ secrets.BUILD_ARGS }}
-          # Prebuilt APK download: put the URL (and optional bearer token) in secrets so
-          # a private APK is never printed in this public repo's logs.
-          APK_URL: ${{ secrets.APK_URL }}
-          APK_TOKEN: ${{ secrets.APK_TOKEN }}
           ARTIFACT: ${{ inputs.apk_path }}
           FRAMEWORK: ${{ inputs.framework }}   # through env, like the others: ${{ }} in run: is shell
         run: bash scripts/build/android.sh "$APP_DIR" "$FRAMEWORK"
